@@ -46,15 +46,16 @@ type Request struct {
 }
 
 type Response struct {
-	Schema        string               `json:"schema"`
-	Status        string               `json:"status"`
-	RequestSHA256 []byte               `json:"request_sha256"`
-	Operation     string               `json:"operation,omitempty"`
-	Error         string               `json:"error,omitempty"`
-	Manifest      *wasmsecure.Manifest `json:"manifest,omitempty"`
-	Module        []byte               `json:"module,omitempty"`
-	CheckedAt     uint64               `json:"checked_at,omitempty"`
-	ValidUntil    uint64               `json:"valid_until,omitempty"`
+	Schema            string               `json:"schema"`
+	Status            string               `json:"status"`
+	RequestSHA256     []byte               `json:"request_sha256"`
+	Operation         string               `json:"operation,omitempty"`
+	Error             string               `json:"error,omitempty"`
+	RejectionCategory string               `json:"rejection_category,omitempty"`
+	Manifest          *wasmsecure.Manifest `json:"manifest,omitempty"`
+	Module            []byte               `json:"module,omitempty"`
+	CheckedAt         uint64               `json:"checked_at,omitempty"`
+	ValidUntil        uint64               `json:"valid_until,omitempty"`
 }
 
 // strictJSON rejects duplicate members at every nesting level, unknown fields,
@@ -147,16 +148,25 @@ func strictJSONMembers(data []byte, target any) (map[string]bool, error) {
 
 func Process(data []byte) Response {
 	requestDigest := sha256.Sum256(data)
-	fail := func(e error) Response {
+	responseSchema := ResponseSchema
+	failCategory := func(e error, category string) Response {
 		message := e.Error()
 		if len(message) > MaxErrorBytes {
 			message = "SDK_001: request rejected"
 		}
-		return Response{Schema: ResponseSchema, Status: "REJECTED", RequestSHA256: requestDigest[:], Error: message}
+		result := Response{Schema: responseSchema, Status: "REJECTED", RequestSHA256: requestDigest[:], Error: message}
+		if responseSchema == ResponseSchemaV2 {
+			result.RejectionCategory = category
+		}
+		return result
 	}
+	fail := func(e error) Response { return failCategory(e, "other") }
 	r, e := decodeRequest(data)
 	if e != nil {
 		return fail(e)
+	}
+	if r.Schema == RequestSchemaV2 {
+		responseSchema = ResponseSchemaV2
 	}
 	defer clear(r.SigningKey())
 	p, e := wasmsecure.ParsePolicy(r.Trust.Policy)
@@ -220,12 +230,18 @@ func Process(data []byte) Response {
 		m, e = wasmsecure.VerifyEmbedded(module, p, r.Trust.Roots, now)
 	}
 	if e != nil {
+		if r.Operation == "verify" && responseSchema == ResponseSchemaV2 {
+			return failCategory(e, wasmsecure.RejectionCategory(module, e))
+		}
 		return fail(e)
 	}
 	if e = check(m, now); e != nil {
+		if r.Operation == "verify" && responseSchema == ResponseSchemaV2 {
+			return failCategory(e, wasmsecure.RejectionCategory(module, e))
+		}
 		return fail(e)
 	}
-	result := Response{Schema: ResponseSchema, RequestSHA256: requestDigest[:], Operation: r.Operation, Status: "VERIFIED_SNAPSHOT", Manifest: &m, CheckedAt: uint64(now.Unix()), ValidUntil: m.ValidUntil()}
+	result := Response{Schema: responseSchema, RequestSHA256: requestDigest[:], Operation: r.Operation, Status: "VERIFIED_SNAPSHOT", Manifest: &m, CheckedAt: uint64(now.Unix()), ValidUntil: m.ValidUntil()}
 	if r.Operation == "sign" {
 		result.Module = module
 		if uint64(len(m.SignerSPKIs)) < p.Modules[m.ModuleID].RequiredSignatures() {

@@ -190,3 +190,38 @@ func TestContractRejectsOversizedDocuments(t *testing.T) {
 		t.Fatal("accepted document above the transport limit")
 	}
 }
+
+func TestVersionedRejectionCategoryAndExchange(t *testing.T) {
+	request, _, _, _ := contractFixture(t)
+	request.Schema = RequestSchemaV2
+	requestBytes := contractJSON(t, request)
+	digest := sha256.Sum256(requestBytes)
+	response := Response{Schema: ResponseSchemaV2, Status: "REJECTED", RequestSHA256: digest[:], Error: "diagnostic", RejectionCategory: "invalid"}
+	if err := ValidateExchangeJSON(requestBytes, contractJSON(t, response)); err != nil {
+		t.Fatal(err)
+	}
+	response.RejectionCategory = "unexpected"
+	if ValidateResponseJSON(contractJSON(t, response)) == nil {
+		t.Fatal("accepted an unknown category")
+	}
+	response.RejectionCategory = ""
+	if ValidateResponseJSON(contractJSON(t, response)) == nil {
+		t.Fatal("accepted missing v2 category")
+	}
+	response.RejectionCategory = "invalid"
+	response.Schema = ResponseSchema
+	if ValidateResponseJSON(contractJSON(t, response)) == nil {
+		t.Fatal("accepted v2 field in v1")
+	}
+	response.RejectionCategory = ""
+	if ValidateExchangeJSON(requestBytes, contractJSON(t, response)) == nil {
+		t.Fatal("accepted response version downgrade")
+	}
+	request.Schema = RequestSchema
+	legacy := contractJSON(t, request)
+	legacyDigest := sha256.Sum256(legacy)
+	response.RequestSHA256 = legacyDigest[:]
+	if err := ValidateExchangeJSON(legacy, contractJSON(t, response)); err != nil {
+		t.Fatal(err)
+	}
+}

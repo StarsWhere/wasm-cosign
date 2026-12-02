@@ -135,11 +135,11 @@ func verifyOne(module []byte, e Evidence, p Policy, rootsPEM []byte, now time.Ti
 		sharedDigest = d[:]
 	}
 	if m.Size != uint64(len(module)) || !bytes.Equal(m.Digest, sharedDigest) {
-		return zero, errors.New("SIG_004: exact module bytes do not match signature")
+		return zero, errDigestMismatch
 	}
 	rule, ok := p.Modules[m.ModuleID]
 	if !ok {
-		return zero, errors.New("CERT_006: module has no publisher authorization")
+		return zero, errPublisherUntrusted
 	}
 	if !rule.AllowsAlgorithm(m.Algorithm) {
 		return zero, errors.New("SIG_005: protected signing algorithm is not allowed for this module")

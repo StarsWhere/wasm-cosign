@@ -69,7 +69,7 @@ func checkState(policyBytes, rootBytes []byte, p Policy, m Manifest, now time.Ti
 			}
 			marker := filepath.Join(p.StateDir, "revoked-"+pin)
 			if _, err := os.Lstat(marker); err == nil {
-				return errors.New("CERT_004: publisher key has a protected permanent revocation marker")
+				return errRevoked
 			} else if !os.IsNotExist(err) {
 				return errors.New("CERT_004: cannot establish absence of protected publisher revocation")
 			}
@@ -100,7 +100,7 @@ func CheckStateSnapshot(policyBytes, rootBytes []byte, p Policy, m Manifest, sta
 		}
 		for _, revoked := range revokedSPKIs {
 			if pin == revoked {
-				return errors.New("CERT_004: publisher key has a protected permanent revocation marker")
+				return errRevoked
 			}
 		}
 	}

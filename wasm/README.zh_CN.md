@@ -110,7 +110,7 @@ wasmtime run --preload wsea_crypto=./wsea-crypto.wasm \
 交换文档包含 `request` 与 `response`，分别是原始 UTF-8 JSON 字节的标准 base64，
 从而精确保留空白与整数。
 
-JSON 传输模式名为 `wsea-sdk-1`，**不是新的签名容器**。
+JSON 传输模式为 `wsea-sdk-1` 和 `wsea-sdk-2`，**不是新的签名容器**。
 二进制字段用标准 base64；成员名必须完全匹配、小写且区分大小写。
 重复／未知字段、尾随 JSON 和非法 UTF-8 都被拒绝。校验请求：
 
@@ -135,7 +135,12 @@ JSON 传输模式名为 `wsea-sdk-1`，**不是新的签名容器**。
 `not_before`、`not_after`、`abi: "uwvm2"` 和 `capabilities`。
 时间使用无符号 Unix 秒；长度和摘要根据实际未签名前缀计算。
 
-每个响应的模式均为 `wsea-sdk-response-1`，并包含 `request_sha256`，即原始请求字节 SHA-256 的 base64。
+响应模式分别为 `wsea-sdk-response-1` 和 `wsea-sdk-response-2`，与请求版本匹配，并包含
+`request_sha256`，即原始请求字节 SHA-256 的 base64。v2 的 `REJECTED` 包含
+`rejection_category`：`unsigned`、`revoked`、`invalid`、`valid_untrusted` 或 `other`。
+具体分类需要相应证据，无法确定时使用 `other`。`valid_untrusted` 表示已独立检查签名数学关系，
+但策略未授权该发布者；它不证明证书可信，也不授予执行权限。签名请求的拒绝使用 `other`；
+v1 响应没有该字段。
 响应可以是带说明性错误的 `REJECTED`，或者包含 `operation`、认证清单 `manifest`、
 `checked_at` 和排他到期边界 `valid_until` 的 `VERIFIED_SNAPSHOT`。签名还返回 base64 模块。
 部分签名使用 `SIGNED_PARTIAL`，并包含相同快照字段和模块。

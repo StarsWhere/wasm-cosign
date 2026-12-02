@@ -165,7 +165,7 @@ func ExtractAll(module []byte) ([]byte, []Evidence, error) {
 		return nil, nil, e
 	}
 	if payload == nil {
-		return nil, nil, errors.New("SIG_001: missing embedded WSEA custom section")
+		return nil, nil, errUnsigned
 	}
 	r := cborReader{b: payload}
 	count, e := r.head(4)

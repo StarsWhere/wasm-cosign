@@ -14,6 +14,8 @@ import (
 
 const RequestSchema = "wsea-sdk-1"
 const ResponseSchema = "wsea-sdk-response-1"
+const RequestSchemaV2 = "wsea-sdk-2"
+const ResponseSchemaV2 = "wsea-sdk-response-2"
 const MaxResponseBytes = 96 << 20
 const MaxExchangeBytes = ((MaxRequestBytes+2)/3)*4 + ((MaxResponseBytes+2)/3)*4 + 1024
 const MaxErrorBytes = 4096
@@ -117,7 +119,7 @@ func decodeRequest(data []byte) (Request, error) {
 		return Request{}, err
 	}
 	if !required(members, "schema", "operation", "module", "trust", "trust.policy", "trust.roots", "trust.state", "trust.revoked_spkis") ||
-		r.Schema != RequestSchema || (r.Operation != "sign" && r.Operation != "verify") ||
+		(r.Schema != RequestSchema && r.Schema != RequestSchemaV2) || (r.Operation != "sign" && r.Operation != "verify") ||
 		len(r.Module) < 8 || len(r.Module) > MaxModuleBytes ||
 		len(r.Trust.Policy) == 0 || len(r.Trust.Policy) > wasmsecure.MaxSignatureBytes ||
 		len(r.Trust.Roots) == 0 || len(r.Trust.Roots) > wasmsecure.MaxEvidenceBytes ||
@@ -172,7 +174,7 @@ func decodeResponse(data []byte) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	if !required(members, "schema", "status", "request_sha256") || r.Schema != ResponseSchema || len(r.RequestSHA256) != sha256.Size {
+	if !required(members, "schema", "status", "request_sha256") || (r.Schema != ResponseSchema && r.Schema != ResponseSchemaV2) || len(r.RequestSHA256) != sha256.Size {
 		return bad()
 	}
 	if r.Status == "REJECTED" {
@@ -180,9 +182,16 @@ func decodeResponse(data []byte) (Response, error) {
 			members["manifest"] || members["module"] || members["checked_at"] || members["valid_until"] {
 			return bad()
 		}
+		if r.Schema == ResponseSchemaV2 {
+			if !members["rejection_category"] || !validRejectionCategory(r.RejectionCategory) {
+				return bad()
+			}
+		} else if members["rejection_category"] {
+			return bad()
+		}
 		return r, nil
 	}
-	if r.Status != "VERIFIED_SNAPSHOT" && r.Status != "SIGNED_PARTIAL" || members["error"] ||
+	if r.Status != "VERIFIED_SNAPSHOT" && r.Status != "SIGNED_PARTIAL" || members["error"] || members["rejection_category"] ||
 		!required(members, "operation", "manifest", "checked_at", "valid_until", "manifest.embedded",
 			"manifest.algorithm", "manifest.module_id", "manifest.version", "manifest.security_epoch", "manifest.size",
 			"manifest.sha256", "manifest.not_before", "manifest.not_after", "manifest.abi", "manifest.capabilities",
@@ -209,6 +218,14 @@ func decodeResponse(data []byte) (Response, error) {
 		return bad()
 	}
 	return r, nil
+}
+
+func validRejectionCategory(category string) bool {
+	switch category {
+	case "unsigned", "revoked", "invalid", "valid_untrusted", "other":
+		return true
+	}
+	return false
 }
 
 func matchModule(module []byte, manifest *wasmsecure.Manifest) error {
@@ -247,14 +264,23 @@ func ValidateExchangeJSON(request, response []byte) error {
 	if !bytes.Equal(r.RequestSHA256, digest[:]) {
 		return errors.New("SDK_001: response request digest does not match")
 	}
-	if r.Status == "REJECTED" {
-		return nil
-	}
 	q, err := decodeRequest(request)
 	if err != nil {
+		if r.Status == "REJECTED" && r.Schema == ResponseSchema {
+			return nil
+		}
 		return err
 	}
 	defer clear(q.SigningKey())
+	if (q.Schema == RequestSchema && r.Schema != ResponseSchema) || (q.Schema == RequestSchemaV2 && r.Schema != ResponseSchemaV2) {
+		return errors.New("SDK_001: response version does not match request")
+	}
+	if r.Status == "REJECTED" {
+		if q.Operation != "verify" && r.Schema == ResponseSchemaV2 && r.RejectionCategory != "other" {
+			return errors.New("SDK_001: signing rejection cannot classify verification")
+		}
+		return nil
+	}
 	if q.Operation != r.Operation {
 		return errors.New("SDK_001: response operation does not match request")
 	}
