@@ -195,6 +195,20 @@ def command(runtime, engine, assets):
             permissions += ['args', 'stdin.read', 'stdout.write', 'stdio.metadata', 'stdio.readiness', 'monotonic-timer']
         for permission in permissions:
             argv += ['--wasip1-single-grant', name, permission]
+        # UWVM defaults both capability grants and interface exposure to deny.
+        # Expose exactly the imports of the pinned frontend and crypto modules;
+        # filesystem interfaces remain denied and no directories are preopened.
+        allowed = ['environ_get', 'environ_sizes_get', 'clock_time_get', 'fd_write',
+                   'fd_fdstat_get', 'proc_exit', 'random_get']
+        denied = ['fd_close', 'fd_prestat_dir_name', 'path_filestat_get', 'path_open']
+        if name == 'wsea_frontend':
+            allowed += ['args_get', 'args_sizes_get', 'fd_read', 'poll_oneoff', 'fd_prestat_get']
+            denied += ['sched_yield', 'fd_fdstat_set_flags']
+        else:
+            denied += ['fd_prestat_get', 'fd_readdir', 'fd_seek']
+        for exposure, interfaces in (('allow', allowed), ('deny', denied)):
+            for interface in interfaces:
+                argv += ['--wasip1-single-interface', name, interface, exposure]
     return argv + ['--wasm-preload-library', core, 'wsea_crypto', '--run', frontend]
 
 
