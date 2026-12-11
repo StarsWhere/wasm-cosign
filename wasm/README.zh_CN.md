@@ -110,7 +110,11 @@ wasmtime run --preload wsea_crypto=./wsea-crypto.wasm \
 交换文档包含 `request` 与 `response`，分别是原始 UTF-8 JSON 字节的标准 base64，
 从而精确保留空白与整数。
 
-JSON 传输模式为 `wsea-sdk-1` 和 `wsea-sdk-2`，**不是新的签名容器**。
+JSON 传输模式为 `wsea-sdk-1`、`wsea-sdk-2` 和显式启用的 `wsea-sdk-3`，**不是新的签名容器**。
+版本 3 验证需要宿主受保护策略固定的 `selection`：模式、模块 ID、完整交付文件和覆盖字节的
+SHA-256、必需证据摘要及不同公钥的门槛。分离模式还要提供每份固定摘要的附件。清单内的每份
+证据都必须验证通过；只有完整交付文件已固定时才可忽略清单外证据。旧请求不接受版本 3 的
+策略绑定，也不会回退到其他版本。
 二进制字段用标准 base64；成员名必须完全匹配、小写且区分大小写。
 重复／未知字段、尾随 JSON 和非法 UTF-8 都被拒绝。校验请求：
 
@@ -135,14 +139,15 @@ JSON 传输模式为 `wsea-sdk-1` 和 `wsea-sdk-2`，**不是新的签名容器*
 `not_before`、`not_after`、`abi: "uwvm2"` 和 `capabilities`。
 时间使用无符号 Unix 秒；长度和摘要根据实际未签名前缀计算。
 
-响应模式分别为 `wsea-sdk-response-1` 和 `wsea-sdk-response-2`，与请求版本匹配，并包含
-`request_sha256`，即原始请求字节 SHA-256 的 base64。v2 的 `REJECTED` 包含
-`rejection_category`：`unsigned`、`revoked`、`invalid`、`valid_untrusted` 或 `other`。
-具体分类需要相应证据，无法确定时使用 `other`。`valid_untrusted` 表示已独立检查签名数学关系，
+响应模式为 `wsea-sdk-response-1`、`wsea-sdk-response-2` 或 `wsea-sdk-response-3`，与请求版本匹配，并包含
+`request_sha256`，即原始请求字节 SHA-256 的 base64。v2 和 v3 的 `REJECTED` 包含
+`rejection_category`：`unsigned`、`revoked`、`invalid`、`expired`、`valid_untrusted` 或 `other`。
+具体分类需要相应证据，无法确定时使用 `other`。`expired` 表示所选签名的数学关系有效，但签名清单或签署证书已过期；它不证明签署者可信。
+`valid_untrusted` 表示已独立检查签名数学关系，
 但策略未授权该发布者；它不证明证书可信，也不授予执行权限。签名请求的拒绝使用 `other`；
 v1 响应没有该字段。
 响应可以是带说明性错误的 `REJECTED`，或者包含 `operation`、认证清单 `manifest`、
-`checked_at` 和排他到期边界 `valid_until` 的 `VERIFIED_SNAPSHOT`。签名还返回 base64 模块。
+`checked_at` 和排他到期边界 `valid_until` 的 `VERIFIED_SNAPSHOT`。经验证的 `manifest.signer_spkis` 是不同签署公钥 SPKI DER 的 SHA-256 小写十六进制摘要；组织归属需另行核验。签名还返回 base64 模块。
 部分签名使用 `SIGNED_PARTIAL`，并包含相同快照字段和模块。
 错误文本仅用于诊断，不是稳定错误类别。请求摘要用于关联交换，不能认证响应。
 使用结果前，宿主必须再次检查当前受保护信任／状态、时钟回退及到期时间。

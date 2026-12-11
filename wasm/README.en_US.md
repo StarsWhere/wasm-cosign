@@ -136,7 +136,14 @@ are available through both `run-json.mjs` and the WASI frontend. The exchange
 document has `request` and `response` fields containing the standard base64 of
 the exact original UTF-8 JSON bytes. This preserves whitespace and integers.
 
-The JSON transport schemas are `wsea-sdk-1` and `wsea-sdk-2`; **they are not new signature containers**.
+The JSON transport schemas are `wsea-sdk-1`, `wsea-sdk-2`, and the opt-in
+`wsea-sdk-3`; **they are not new signature containers**. Version 3 verification
+requires a `selection` fixed by the host's protected policy: the mode, module ID,
+complete delivery and covered-byte SHA-256 values, required evidence digests,
+and distinct-key threshold. Detached mode also supplies each exact attachment
+and its SHA-256. Every listed contribution must verify; unrelated contributions
+may be ignored only when the complete delivered file is pinned. Legacy requests
+do not accept the version 3 policy binding or fall back to another version.
 Binary fields use standard base64. All member names are exact, lowercase and
 case-sensitive. Duplicate/unknown members, trailing JSON and invalid UTF-8 are
 rejected. For verification:
@@ -164,16 +171,20 @@ For signing, set `operation` to `sign` and add `signing` with `key`,
 `capabilities`. Validity uses unsigned Unix seconds. Size and digest are computed
 from the actual unsigned WASM prefix.
 
-Responses use `wsea-sdk-response-1` or `wsea-sdk-response-2` to match the request,
+Responses use `wsea-sdk-response-1`, `wsea-sdk-response-2`, or `wsea-sdk-response-3` to match the request,
 and include `request_sha256`, the base64 SHA-256 of the exact request bytes.
-The v2 `REJECTED` response includes `rejection_category`: `unsigned`, `revoked`,
-`invalid`, `valid_untrusted`, or `other`. The specific categories require evidence;
-ambiguous failures use `other`. `valid_untrusted` means the signature mathematics
+The v2 and v3 `REJECTED` responses include `rejection_category`: `unsigned`, `revoked`,
+`invalid`, `expired`, `valid_untrusted`, or `other`. The specific categories require evidence;
+ambiguous failures use `other`. `expired` means the selected signatures pass the
+mathematical check, but the manifest or signer certificate has expired; it does
+not establish signer trust. `valid_untrusted` means the signature mathematics
 was independently checked but the publisher was not authorized by the policy; it
 does not establish certificate trust or authorize execution. Signing failures use
 `other`. V1 responses do not include this field. A response is `REJECTED` with an explanatory
 error, or `SIGNED_PARTIAL` or `VERIFIED_SNAPSHOT` with `operation`, authenticated
-`manifest`, `checked_at` and exclusive `valid_until`. Signing also returns the
+`manifest`, `checked_at` and exclusive `valid_until`. A verified `manifest.signer_spkis`
+contains the lowercase hexadecimal SHA-256 digests of the distinct signers' SPKI
+DER public keys; organization ownership must be checked separately. Signing also returns the
 resulting module as base64. Error text is diagnostic, not a stable error category.
 The request digest correlates an exchange; it does not authenticate a response.
 The host
