@@ -38,11 +38,30 @@ type Signing struct {
 }
 
 type Request struct {
-	Schema    string   `json:"schema"`
-	Operation string   `json:"operation"`
-	Module    []byte   `json:"module"`
-	Trust     Trust    `json:"trust"`
-	Signing   *Signing `json:"signing,omitempty"`
+	Schema    string     `json:"schema"`
+	Operation string     `json:"operation"`
+	Module    []byte     `json:"module"`
+	Trust     Trust      `json:"trust"`
+	Signing   *Signing   `json:"signing,omitempty"`
+	Selection *Selection `json:"selection,omitempty"`
+}
+
+// Selection is supplied by an independently protected host policy. It is not
+// accepted on legacy requests and cannot weaken the supplied native policy.
+type Selection struct {
+	Mode           string               `json:"mode"`
+	ModuleID       string               `json:"module_id"`
+	DeliverySHA256 string               `json:"delivery_sha256"`
+	CoveredSHA256  string               `json:"covered_sha256"`
+	EvidenceSHA256 []string             `json:"evidence_sha256"`
+	Threshold      uint64               `json:"threshold"`
+	Attachments    []DetachedAttachment `json:"attachments,omitempty"`
+}
+
+type DetachedAttachment struct {
+	AttachmentSHA256 string `json:"attachment_sha256"`
+	EvidenceSHA256   string `json:"evidence_sha256"`
+	Data             []byte `json:"data"`
 }
 
 type Response struct {
@@ -155,7 +174,7 @@ func Process(data []byte) Response {
 			message = "SDK_001: request rejected"
 		}
 		result := Response{Schema: responseSchema, Status: "REJECTED", RequestSHA256: requestDigest[:], Error: message}
-		if responseSchema == ResponseSchemaV2 {
+		if responseSchema == ResponseSchemaV2 || responseSchema == ResponseSchemaV3 {
 			result.RejectionCategory = category
 		}
 		return result
@@ -167,11 +186,20 @@ func Process(data []byte) Response {
 	}
 	if r.Schema == RequestSchemaV2 {
 		responseSchema = ResponseSchemaV2
+	} else if r.Schema == RequestSchemaV3 {
+		responseSchema = ResponseSchemaV3
 	}
 	defer clear(r.SigningKey())
 	p, e := wasmsecure.ParsePolicy(r.Trust.Policy)
 	if e != nil {
 		return fail(e)
+	}
+	if r.Schema != RequestSchemaV3 {
+		for _, rule := range p.Modules {
+			if rule.DeliverySHA256 != "" {
+				return fail(errors.New("SDK_001: protected evidence binding requires SDK v3"))
+			}
+		}
 	}
 	if uint64(len(r.Module)) > p.MaxModuleBytes {
 		return fail(errors.New("SIG_004: module exceeds policy limit"))
@@ -224,24 +252,52 @@ func Process(data []byte) Response {
 	}
 	now := time.Now()
 	var m wasmsecure.Manifest
-	if partial {
+	var attachments [][]byte
+	if r.Schema == RequestSchemaV3 && r.Selection.Mode == "detached" {
+		for _, item := range r.Selection.Attachments {
+			attachments = append(attachments, item.Data)
+		}
+		m, e = wasmsecure.VerifyDetached(module, attachments, p, r.Trust.Roots, now, r.Selection.ModuleID)
+	} else if partial {
 		m, e = wasmsecure.VerifyEmbeddedPartial(module, p, r.Trust.Roots, now)
 	} else {
 		m, e = wasmsecure.VerifyEmbedded(module, p, r.Trust.Roots, now)
 	}
+	category := func(err error) string {
+		if r.Schema != RequestSchemaV3 {
+			return wasmsecure.RejectionCategory(module, err)
+		}
+		var core []byte
+		var evidence []wasmsecure.Evidence
+		var selectionErr error
+		if r.Selection.Mode == "detached" {
+			core, evidence, selectionErr = wasmsecure.ProtectedDetachedEvidence(module, attachments, p, r.Selection.ModuleID)
+		} else {
+			core, evidence, selectionErr = wasmsecure.ProtectedEvidence(module, p, r.Selection.ModuleID)
+		}
+		if selectionErr != nil {
+			return wasmsecure.RejectionCategoryEvidence(nil, nil, err)
+		}
+		return wasmsecure.RejectionCategoryEvidence(core, evidence, err)
+	}
 	if e != nil {
-		if r.Operation == "verify" && responseSchema == ResponseSchemaV2 {
-			return failCategory(e, wasmsecure.RejectionCategory(module, e))
+		if r.Operation == "verify" && (responseSchema == ResponseSchemaV2 || responseSchema == ResponseSchemaV3) {
+			return failCategory(e, category(e))
 		}
 		return fail(e)
 	}
 	if e = check(m, now); e != nil {
-		if r.Operation == "verify" && responseSchema == ResponseSchemaV2 {
-			return failCategory(e, wasmsecure.RejectionCategory(module, e))
+		if r.Operation == "verify" && (responseSchema == ResponseSchemaV2 || responseSchema == ResponseSchemaV3) {
+			return failCategory(e, category(e))
 		}
 		return fail(e)
 	}
 	result := Response{Schema: responseSchema, RequestSHA256: requestDigest[:], Operation: r.Operation, Status: "VERIFIED_SNAPSHOT", Manifest: &m, CheckedAt: uint64(now.Unix()), ValidUntil: m.ValidUntil()}
+	if responseSchema == ResponseSchemaV3 {
+		if err := matchSelected(module, &m, p, r.Selection); err != nil {
+			return fail(err)
+		}
+	}
 	if r.Operation == "sign" {
 		result.Module = module
 		if uint64(len(m.SignerSPKIs)) < p.Modules[m.ModuleID].RequiredSignatures() {

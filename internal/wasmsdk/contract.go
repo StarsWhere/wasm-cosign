@@ -5,6 +5,8 @@ package wasmsdk
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -16,6 +18,8 @@ const RequestSchema = "wsea-sdk-1"
 const ResponseSchema = "wsea-sdk-response-1"
 const RequestSchemaV2 = "wsea-sdk-2"
 const ResponseSchemaV2 = "wsea-sdk-response-2"
+const RequestSchemaV3 = "wsea-sdk-3"
+const ResponseSchemaV3 = "wsea-sdk-response-3"
 const MaxResponseBytes = 96 << 20
 const MaxExchangeBytes = ((MaxRequestBytes+2)/3)*4 + ((MaxResponseBytes+2)/3)*4 + 1024
 const MaxErrorBytes = 4096
@@ -31,7 +35,7 @@ func required(m map[string]bool, paths ...string) bool {
 
 func isBytesMember(path string) bool {
 	switch path {
-	case "request", "response", "module", "request_sha256", "trust.policy", "trust.roots", "trust.state", "signing.key", "signing.certificates", "signing.crls", "signing.manifest.sha256", "manifest.sha256":
+	case "request", "response", "module", "request_sha256", "trust.policy", "trust.roots", "trust.state", "signing.key", "signing.certificates", "signing.crls", "signing.manifest.sha256", "manifest.sha256", "selection.attachments.data", "signature", "certificates", "crls":
 		return true
 	}
 	return false
@@ -119,11 +123,37 @@ func decodeRequest(data []byte) (Request, error) {
 		return Request{}, err
 	}
 	if !required(members, "schema", "operation", "module", "trust", "trust.policy", "trust.roots", "trust.state", "trust.revoked_spkis") ||
-		(r.Schema != RequestSchema && r.Schema != RequestSchemaV2) || (r.Operation != "sign" && r.Operation != "verify") ||
+		(r.Schema != RequestSchema && r.Schema != RequestSchemaV2 && r.Schema != RequestSchemaV3) || (r.Operation != "sign" && r.Operation != "verify") ||
 		len(r.Module) < 8 || len(r.Module) > MaxModuleBytes ||
 		len(r.Trust.Policy) == 0 || len(r.Trust.Policy) > wasmsecure.MaxSignatureBytes ||
 		len(r.Trust.Roots) == 0 || len(r.Trust.Roots) > wasmsecure.MaxEvidenceBytes ||
 		len(r.Trust.State) == 0 || len(r.Trust.State) > 1<<20 || !validPins(r.Trust.RevokedSPKIs, 8192) {
+		return bad()
+	}
+	if r.Schema == RequestSchemaV3 {
+		s := r.Selection
+		if r.Operation != "verify" || s == nil || !required(members, "selection", "selection.mode", "selection.module_id", "selection.delivery_sha256",
+			"selection.covered_sha256", "selection.evidence_sha256", "selection.threshold") ||
+			len(s.ModuleID) == 0 || len(s.ModuleID) > 255 ||
+			!validPins([]string{s.DeliverySHA256}, 1) || !validPins([]string{s.CoveredSHA256}, 1) ||
+			!validPins(s.EvidenceSHA256, wasmsecure.MaxSignatures) || len(s.EvidenceSHA256) == 0 || s.Threshold == 0 || s.Threshold > uint64(len(s.EvidenceSHA256)) {
+			return bad()
+		}
+		if s.Mode == "embedded" {
+			if members["selection.attachments"] {
+				return bad()
+			}
+		} else if s.Mode == "detached" {
+			if !members["selection.attachments"] || len(s.Attachments) != len(s.EvidenceSHA256) || s.DeliverySHA256 != s.CoveredSHA256 {
+				return bad()
+			}
+			if _, err := detachedEntries(s); err != nil {
+				return bad()
+			}
+		} else {
+			return bad()
+		}
+	} else if members["selection"] {
 		return bad()
 	}
 	if r.Operation == "verify" {
@@ -156,6 +186,38 @@ func decodeRequest(data []byte) (Request, error) {
 	return r, nil
 }
 
+func detachedEntries(selection *Selection) ([]wasmsecure.Evidence, error) {
+	if selection == nil || len(selection.Attachments) == 0 || len(selection.Attachments) > wasmsecure.MaxSignatures {
+		return nil, errors.New("SDK_001: invalid detached attachments")
+	}
+	allowed := make(map[string]bool, len(selection.EvidenceSHA256))
+	for _, digest := range selection.EvidenceSHA256 {
+		allowed[digest] = true
+	}
+	seenFiles, seenEvidence := map[string]bool{}, map[string]bool{}
+	entries := make([]wasmsecure.Evidence, 0, len(selection.Attachments))
+	for _, attachment := range selection.Attachments {
+		if !validPins([]string{attachment.AttachmentSHA256}, 1) || !allowed[attachment.EvidenceSHA256] || seenFiles[attachment.AttachmentSHA256] || seenEvidence[attachment.EvidenceSHA256] ||
+			len(attachment.Data) == 0 || len(attachment.Data) > 12<<20 {
+			return nil, errors.New("SDK_001: invalid detached attachment binding")
+		}
+		hash := sha256.Sum256(attachment.Data)
+		if hex.EncodeToString(hash[:]) != attachment.AttachmentSHA256 {
+			return nil, errors.New("SDK_001: detached attachment bytes differ")
+		}
+		entry, err := wasmsecure.DecodeDetachedEvidence(attachment.Data)
+		if err != nil {
+			return nil, errors.New("SDK_001: malformed detached evidence")
+		}
+		if wasmsecure.EvidenceDigest(entry) != attachment.EvidenceSHA256 {
+			return nil, errors.New("SDK_001: detached evidence differs")
+		}
+		seenFiles[attachment.AttachmentSHA256], seenEvidence[attachment.EvidenceSHA256] = true, true
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
 // ValidateResponseJSON checks shape and snapshot invariants, not signatures or
 // the host's current trust state. An expired snapshot remains a valid historical
 // response; callers must recheck the current clock and trust before using it.
@@ -174,7 +236,7 @@ func decodeResponse(data []byte) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	if !required(members, "schema", "status", "request_sha256") || (r.Schema != ResponseSchema && r.Schema != ResponseSchemaV2) || len(r.RequestSHA256) != sha256.Size {
+	if !required(members, "schema", "status", "request_sha256") || (r.Schema != ResponseSchema && r.Schema != ResponseSchemaV2 && r.Schema != ResponseSchemaV3) || len(r.RequestSHA256) != sha256.Size {
 		return bad()
 	}
 	if r.Status == "REJECTED" {
@@ -182,7 +244,7 @@ func decodeResponse(data []byte) (Response, error) {
 			members["manifest"] || members["module"] || members["checked_at"] || members["valid_until"] {
 			return bad()
 		}
-		if r.Schema == ResponseSchemaV2 {
+		if r.Schema == ResponseSchemaV2 || r.Schema == ResponseSchemaV3 {
 			if !members["rejection_category"] || !validRejectionCategory(r.RejectionCategory) {
 				return bad()
 			}
@@ -222,7 +284,7 @@ func decodeResponse(data []byte) (Response, error) {
 
 func validRejectionCategory(category string) bool {
 	switch category {
-	case "unsigned", "revoked", "invalid", "valid_untrusted", "other":
+	case "unsigned", "revoked", "invalid", "valid_untrusted", "expired", "other":
 		return true
 	}
 	return false
@@ -253,6 +315,85 @@ func matchModule(module []byte, manifest *wasmsecure.Manifest) error {
 	return nil
 }
 
+func matchSelected(module []byte, manifest *wasmsecure.Manifest, policy wasmsecure.Policy, selection *Selection) error {
+	if selection == nil || manifest.ModuleID != selection.ModuleID {
+		return errors.New("SDK_001: protected identity does not match")
+	}
+	rule, ok := policy.Modules[selection.ModuleID]
+	if !ok || rule.DeliverySHA256 != selection.DeliverySHA256 || rule.RequiredSignatures() != selection.Threshold ||
+		len(rule.EvidenceSHA256) != len(selection.EvidenceSHA256) || len(manifest.SignerSPKIs) < int(selection.Threshold) {
+		return errors.New("SDK_001: protected signing policy does not match")
+	}
+	if selection.Mode == "detached" {
+		files := make(map[string]bool, len(rule.DetachedAttachments))
+		for _, item := range rule.DetachedAttachments {
+			files[item.SHA256] = true
+		}
+		if len(files) != len(selection.Attachments) {
+			return errors.New("SDK_001: protected attachment list differs")
+		}
+		for _, item := range selection.Attachments {
+			if !files[item.AttachmentSHA256] {
+				return errors.New("SDK_001: protected attachment list differs")
+			}
+		}
+	} else if len(rule.DetachedAttachments) != 0 {
+		return errors.New("SDK_001: detached policy cannot verify embedded delivery")
+	}
+	wanted := make(map[string]bool, len(rule.EvidenceSHA256))
+	for _, digest := range rule.EvidenceSHA256 {
+		wanted[digest] = true
+	}
+	for _, digest := range selection.EvidenceSHA256 {
+		if !wanted[digest] {
+			return errors.New("SDK_001: protected evidence differs")
+		}
+	}
+	var core []byte
+	var entries []wasmsecure.Evidence
+	var err error
+	if selection.Mode == "detached" {
+		core, err = wasmsecure.SigningInput(module, false)
+		if err == nil {
+			entries, err = detachedEntries(selection)
+		}
+	} else {
+		core, entries, err = wasmsecure.ProtectedEvidence(module, policy, selection.ModuleID)
+	}
+	if err != nil || len(entries) != len(manifest.SignatureAlgorithms) {
+		return errors.New("SDK_001: protected evidence does not match snapshot")
+	}
+	digest := sha256.Sum256(core)
+	if selection.CoveredSHA256 != hex.EncodeToString(digest[:]) || !bytes.Equal(digest[:], manifest.Digest) || manifest.Size != uint64(len(core)) {
+		return errors.New("SDK_001: protected covered bytes differ")
+	}
+	// Process passes a live manifest with private runtime-only validity state;
+	// exchange validation passes a decoded public manifest. Compare the same
+	// public contract in both cases, never the private verifier bookkeeping.
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	var public wasmsecure.Manifest
+	if err := json.Unmarshal(data, &public); err != nil {
+		return err
+	}
+	for i, contribution := range entries {
+		parsed, _, _, err := wasmsecure.Parse(contribution.Signature)
+		if err != nil || parsed.Algorithm != manifest.SignatureAlgorithms[i] {
+			return errors.New("SDK_001: protected signature metadata differs")
+		}
+		want := public
+		want.Algorithm = parsed.Algorithm
+		want.SignerSPKIs = nil
+		want.SignatureAlgorithms = nil
+		if !reflect.DeepEqual(parsed, want) {
+			return errors.New("SDK_001: protected manifest differs")
+		}
+	}
+	return nil
+}
+
 // ValidateExchangeJSON binds a successful response to its exact request. It
 // checks module/payload consistency but does not independently verify crypto.
 func ValidateExchangeJSON(request, response []byte) error {
@@ -272,7 +413,8 @@ func ValidateExchangeJSON(request, response []byte) error {
 		return err
 	}
 	defer clear(q.SigningKey())
-	if (q.Schema == RequestSchema && r.Schema != ResponseSchema) || (q.Schema == RequestSchemaV2 && r.Schema != ResponseSchemaV2) {
+	if (q.Schema == RequestSchema && r.Schema != ResponseSchema) || (q.Schema == RequestSchemaV2 && r.Schema != ResponseSchemaV2) ||
+		(q.Schema == RequestSchemaV3 && r.Schema != ResponseSchemaV3) {
 		return errors.New("SDK_001: response version does not match request")
 	}
 	if r.Status == "REJECTED" {
@@ -285,6 +427,13 @@ func ValidateExchangeJSON(request, response []byte) error {
 		return errors.New("SDK_001: response operation does not match request")
 	}
 	if q.Operation == "verify" {
+		if q.Schema == RequestSchemaV3 {
+			policy, err := wasmsecure.ParsePolicy(q.Trust.Policy)
+			if err != nil {
+				return err
+			}
+			return matchSelected(q.Module, r.Manifest, policy, q.Selection)
+		}
 		return matchModule(q.Module, r.Manifest)
 	}
 	if r.Status == "SIGNED_PARTIAL" && !q.Signing.AllowPartial {

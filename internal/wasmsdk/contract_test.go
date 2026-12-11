@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -50,6 +51,101 @@ func contractFixture(t *testing.T) (Request, Response, Request, Response) {
 	signResponse.RequestSHA256 = signDigest[:]
 	signResponse.Module = module
 	return verifyRequest, verifyResponse, signRequest, signResponse
+}
+
+func TestProtectedSelectionRequiresMatchingPolicyAndExchange(t *testing.T) {
+	request, response, _, _ := contractFixture(t)
+	core, evidence, err := wasmsecure.ExtractAll(request.Module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	garbage := wasmsecure.Evidence{Signature: []byte("garbage"), Certificates: []byte("garbage"), CRLs: []byte("garbage")}
+	request.Module, err = wasmsecure.EmbedAll(core, []wasmsecure.Evidence{garbage, evidence[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery, covered := sha256.Sum256(request.Module), sha256.Sum256(core)
+	selected := wasmsecure.EvidenceDigest(evidence[0])
+	policy := wasmsecure.Policy{Version: 1, TrustRoot: "/trust/root", StateDir: "/trust/state", MaxCRLAgeSeconds: 60, MaxModuleBytes: 1 << 20,
+		Modules: map[string]wasmsecure.ModuleRule{"test.module": {ID: "test.module", ABI: "uwvm2", SPKI: strings.Repeat("a", 64), MinVersion: 1,
+			DeliverySHA256: hex.EncodeToString(delivery[:]), EvidenceSHA256: []string{selected}}}}
+	request.Trust.Policy, err = policy.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Schema = RequestSchemaV3
+	request.Selection = &Selection{Mode: "embedded", ModuleID: "test.module", DeliverySHA256: hex.EncodeToString(delivery[:]),
+		CoveredSHA256: hex.EncodeToString(covered[:]), EvidenceSHA256: []string{selected}, Threshold: 1}
+	response.Schema = ResponseSchemaV3
+	raw := contractJSON(t, request)
+	digest := sha256.Sum256(raw)
+	response.RequestSHA256 = digest[:]
+	if err := ValidateExchangeJSON(raw, contractJSON(t, response)); err != nil {
+		t.Fatal(err)
+	}
+	request.Selection.CoveredSHA256 = strings.Repeat("b", 64)
+	raw = contractJSON(t, request)
+	digest = sha256.Sum256(raw)
+	response.RequestSHA256 = digest[:]
+	if ValidateExchangeJSON(raw, contractJSON(t, response)) == nil {
+		t.Fatal("accepted changed covered bytes")
+	}
+	request.Selection.CoveredSHA256 = hex.EncodeToString(covered[:])
+	request.Selection.EvidenceSHA256 = []string{strings.Repeat("c", 64)}
+	raw = contractJSON(t, request)
+	digest = sha256.Sum256(raw)
+	response.RequestSHA256 = digest[:]
+	if ValidateExchangeJSON(raw, contractJSON(t, response)) == nil {
+		t.Fatal("accepted changed evidence")
+	}
+	request.Schema = RequestSchemaV2
+	if ValidateRequestJSON(contractJSON(t, request)) == nil {
+		t.Fatal("legacy request accepted selection")
+	}
+}
+
+func TestDetachedSelectionBindsTheCompleteAttachmentAndModule(t *testing.T) {
+	request, response, _, _ := contractFixture(t)
+	core, evidence, err := wasmsecure.ExtractAll(request.Module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := sha256.Sum256(core)
+	entry := evidence[0]
+	data, err := wasmsecure.EncodeDetachedEvidence(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachment := sha256.Sum256(data)
+	evidenceDigest := wasmsecure.EvidenceDigest(entry)
+	policy := wasmsecure.Policy{Version: 1, TrustRoot: "/trust/root", StateDir: "/trust/state", MaxCRLAgeSeconds: 60, MaxModuleBytes: 1 << 20,
+		Modules: map[string]wasmsecure.ModuleRule{"test.module": {ID: "test.module", ABI: "uwvm2", SPKI: strings.Repeat("a", 64), MinVersion: 1,
+			DeliverySHA256: hex.EncodeToString(delivery[:]), EvidenceSHA256: []string{evidenceDigest},
+			DetachedAttachments: []wasmsecure.DetachedBinding{{SHA256: hex.EncodeToString(attachment[:]), Path: "/trust/signature"}}}}}
+	request.Trust.Policy, err = policy.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Schema, request.Module = RequestSchemaV3, core
+	request.Selection = &Selection{Mode: "detached", ModuleID: "test.module", DeliverySHA256: hex.EncodeToString(delivery[:]),
+		CoveredSHA256: hex.EncodeToString(delivery[:]), EvidenceSHA256: []string{evidenceDigest}, Threshold: 1,
+		Attachments: []DetachedAttachment{{AttachmentSHA256: hex.EncodeToString(attachment[:]), EvidenceSHA256: evidenceDigest, Data: data}}}
+	response.Schema = ResponseSchemaV3
+	raw := contractJSON(t, request)
+	digest := sha256.Sum256(raw)
+	response.RequestSHA256 = digest[:]
+	if err := ValidateExchangeJSON(raw, contractJSON(t, response)); err != nil {
+		t.Fatal(err)
+	}
+	request.Selection.Attachments[0].Data = append(data, ' ')
+	if ValidateRequestJSON(contractJSON(t, request)) == nil {
+		t.Fatal("modified complete attachment accepted")
+	}
+	request.Selection.Attachments[0].Data = data
+	request.Selection.CoveredSHA256 = strings.Repeat("b", 64)
+	if ValidateRequestJSON(contractJSON(t, request)) == nil {
+		t.Fatal("different detached covered digest accepted")
+	}
 }
 
 func contractJSON(t *testing.T, value any) []byte {
@@ -197,6 +293,10 @@ func TestVersionedRejectionCategoryAndExchange(t *testing.T) {
 	requestBytes := contractJSON(t, request)
 	digest := sha256.Sum256(requestBytes)
 	response := Response{Schema: ResponseSchemaV2, Status: "REJECTED", RequestSHA256: digest[:], Error: "diagnostic", RejectionCategory: "invalid"}
+	if err := ValidateExchangeJSON(requestBytes, contractJSON(t, response)); err != nil {
+		t.Fatal(err)
+	}
+	response.RejectionCategory = "expired"
 	if err := ValidateExchangeJSON(requestBytes, contractJSON(t, response)); err != nil {
 		t.Fatal(err)
 	}
