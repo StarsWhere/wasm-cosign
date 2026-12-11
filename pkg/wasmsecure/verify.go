@@ -127,8 +127,11 @@ func verifyOne(module []byte, e Evidence, p Policy, rootsPEM []byte, now time.Ti
 	if err != nil {
 		return zero, err
 	}
-	if now.Unix() < 1577836800 || uint64(now.Unix()) < m.NotBefore || uint64(now.Unix()) >= m.NotAfter {
+	if now.Unix() < 1577836800 || uint64(now.Unix()) < m.NotBefore {
 		return zero, errors.New("POL_004: manifest is not currently valid")
+	}
+	if uint64(now.Unix()) >= m.NotAfter {
+		return zero, errManifestExpired
 	}
 	if sharedDigest == nil {
 		d := sha256.Sum256(module)
@@ -160,6 +163,14 @@ func verifyOne(module []byte, e Evidence, p Policy, rootsPEM []byte, now time.Ti
 	pin, validUntil, err := wseanative.Verify(e.Signature,
 		e.Certificates, e.CRLs, rootsPEM, strings.Join(pins, ","), now.Unix(), p.MaxCRLAgeSeconds)
 	if err != nil {
+		// CERT_003 also covers not-yet-valid paths. Report expiry only when
+		// the presented signer certificate has actually passed its NotAfter.
+		if wseanative.IsTimeInvalid(err) {
+			certs, parseErr := Certificates(e.Certificates)
+			if parseErr == nil && !now.Before(certs[0].NotAfter) {
+				return zero, fmt.Errorf("%w: %w", errCertificateExpired, err)
+			}
+		}
 		return zero, err
 	}
 	m.SignerSPKIs = []string{pin}

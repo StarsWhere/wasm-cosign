@@ -62,7 +62,7 @@ EXPORT(wsea_verify) std::uint32_t wsea_verify(std::uint32_t now_lo, std::uint32_
     auto result{wsea_verify_evidence(fields[0],fields[1],fields[2],fields[3],fields[4],
         static_cast<std::int64_t>((std::uint64_t(now_hi)<<32)|now_lo), (std::uint64_t(age_hi)<<32)|age_lo)};
     if(result.code) { return fail(std::string(result.code)+": "+result.message,
-        std::string_view{result.code}=="CERT_004" ? 2 : 1); }
+        std::string_view{result.code}=="CERT_004" ? 2 : std::string_view{result.code}=="CERT_003" ? 3 : 1); }
     for(unsigned i{};i<8;++i) { output[1+i]=result.valid_until>>(8*i); }
     std::memcpy(output.data()+9,result.signer,64); return 73;
 }

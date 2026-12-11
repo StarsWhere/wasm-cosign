@@ -154,6 +154,9 @@ func checkStateData(policyBytes, rootBytes []byte, p Policy, m Manifest, b []byt
 		return errors.New("POL_004: trusted wall clock moved backwards")
 	}
 	if m.validUntil != 0 && uint64(now.Unix()) >= m.validUntil {
+		if m.NotAfter != 0 && uint64(now.Unix()) >= m.NotAfter {
+			return errManifestExpired
+		}
 		return errors.New("POL_004: authenticated evidence expired during verification")
 	}
 	seen := map[string]bool{}
