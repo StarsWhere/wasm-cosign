@@ -184,9 +184,10 @@ func Process(data []byte) Response {
 	if e != nil {
 		return fail(e)
 	}
-	if r.Schema == RequestSchemaV2 {
+	switch r.Schema {
+	case RequestSchemaV2:
 		responseSchema = ResponseSchemaV2
-	} else if r.Schema == RequestSchemaV3 {
+	case RequestSchemaV3:
 		responseSchema = ResponseSchemaV3
 	}
 	defer clear(r.SigningKey())
@@ -253,14 +254,15 @@ func Process(data []byte) Response {
 	now := time.Now()
 	var m wasmsecure.Manifest
 	var attachments [][]byte
-	if r.Schema == RequestSchemaV3 && r.Selection.Mode == "detached" {
+	switch {
+	case r.Schema == RequestSchemaV3 && r.Selection.Mode == "detached":
 		for _, item := range r.Selection.Attachments {
 			attachments = append(attachments, item.Data)
 		}
 		m, e = wasmsecure.VerifyDetached(module, attachments, p, r.Trust.Roots, now, r.Selection.ModuleID)
-	} else if partial {
+	case partial:
 		m, e = wasmsecure.VerifyEmbeddedPartial(module, p, r.Trust.Roots, now)
-	} else {
+	default:
 		m, e = wasmsecure.VerifyEmbedded(module, p, r.Trust.Roots, now)
 	}
 	category := func(err error) string {

@@ -204,7 +204,7 @@ func TestDetachedV2RequiresTheProtectedFileAndEveryListedContribution(t *testing
 	delivery := sha256.Sum256(f.module)
 	rule.DeliverySHA256 = hex.EncodeToString(delivery[:])
 	rule.EvidenceSHA256 = []string{EvidenceDigest(list[0]), EvidenceDigest(list[1])}
-	var files [][]byte
+	files := make([][]byte, 0, len(list))
 	for i, entry := range list {
 		data, err := EncodeDetachedEvidence(entry)
 		if err != nil {

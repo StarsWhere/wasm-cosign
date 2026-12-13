@@ -139,18 +139,19 @@ func decodeRequest(data []byte) (Request, error) {
 			!validPins(s.EvidenceSHA256, wasmsecure.MaxSignatures) || len(s.EvidenceSHA256) == 0 || s.Threshold == 0 || s.Threshold > uint64(len(s.EvidenceSHA256)) {
 			return bad()
 		}
-		if s.Mode == "embedded" {
+		switch s.Mode {
+		case "embedded":
 			if members["selection.attachments"] {
 				return bad()
 			}
-		} else if s.Mode == "detached" {
+		case "detached":
 			if !members["selection.attachments"] || len(s.Attachments) != len(s.EvidenceSHA256) || s.DeliverySHA256 != s.CoveredSHA256 {
 				return bad()
 			}
 			if _, err := detachedEntries(s); err != nil {
 				return bad()
 			}
-		} else {
+		default:
 			return bad()
 		}
 	} else if members["selection"] {

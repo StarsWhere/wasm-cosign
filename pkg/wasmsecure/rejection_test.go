@@ -114,7 +114,7 @@ func TestSelectedMultiSignatureRejectionUsesProtectedEvidence(t *testing.T) {
 
 	delivery = sha256.Sum256(f.module)
 	rule.DeliverySHA256 = hex.EncodeToString(delivery[:])
-	var attachments [][]byte
+	attachments := make([][]byte, 0, len(list))
 	for _, entry := range list {
 		data, err := EncodeDetachedEvidence(entry)
 		if err != nil {

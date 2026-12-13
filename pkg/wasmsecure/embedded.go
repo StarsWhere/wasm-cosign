@@ -331,8 +331,7 @@ func verifyEmbedded(module []byte, p Policy, roots []byte, now time.Time, quorum
 				if selected != nil {
 					return zero, errors.New("POL_002: ambiguous protected delivery binding")
 				}
-				copy := rule
-				selected = &copy
+				selected = &rule
 			}
 		}
 		if selected != nil {

@@ -3,6 +3,7 @@
 package wasmsdk
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -137,7 +138,7 @@ func TestDetachedSelectionBindsTheCompleteAttachmentAndModule(t *testing.T) {
 	if err := ValidateExchangeJSON(raw, contractJSON(t, response)); err != nil {
 		t.Fatal(err)
 	}
-	request.Selection.Attachments[0].Data = append(data, ' ')
+	request.Selection.Attachments[0].Data = append(bytes.Clone(data), ' ')
 	if ValidateRequestJSON(contractJSON(t, request)) == nil {
 		t.Fatal("modified complete attachment accepted")
 	}
@@ -208,6 +209,7 @@ func TestContractValidSnapshotsAndFullWidthIntegers(t *testing.T) {
 func TestContractRejectsAmbiguousOrInvalidRequests(t *testing.T) {
 	verify, _, sign, _ := contractFixture(t)
 	base := string(contractJSON(t, verify))
+	signing := string(contractJSON(t, sign))
 	invalid := []string{
 		strings.Replace(base, `"schema":"wsea-sdk-1"`, `"schema":"wrong"`, 1),
 		strings.Replace(base, `"operation":"verify"`, `"operation":"verify","operation":"sign"`, 1),
@@ -217,15 +219,12 @@ func TestContractRejectsAmbiguousOrInvalidRequests(t *testing.T) {
 		strings.Replace(base, `"policy":"cG9saWN5"`, `"policy":"cG9saWN5\n"`, 1),
 		strings.Replace(base, `"policy":"cG9saWN5"`, `"policy":"AB=="`, 1),
 		base + `{}`,
-	}
-	signing := string(contractJSON(t, sign))
-	invalid = append(invalid,
 		strings.Replace(signing, `"version":18446744073709551615`, `"version":18446744073709551616`, 1),
 		strings.Replace(signing, `"version":18446744073709551615`, `"version":-1`, 1),
 		strings.Replace(signing, `"not_after":1900000000`, `"not_after":1700000000`, 1),
 		strings.Replace(signing, `"manifest":{`, `"manifest":{"size":8,`, 1),
 		strings.Replace(strings.Replace(signing, `"append":false`, `"append":true`, 1), `"replace":false`, `"replace":true`, 1),
-	)
+	}
 	for _, text := range invalid {
 		if err := ValidateRequestJSON([]byte(text)); err == nil {
 			t.Errorf("accepted invalid request: %s", text)

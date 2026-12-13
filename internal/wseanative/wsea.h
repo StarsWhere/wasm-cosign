@@ -1457,10 +1457,12 @@ namespace uwvm2::utils::security::wsea
 		auto bound_detached{protected_rule ? protected_rule->detached : compat::vector<detail::detached_binding>{}};
 #if UWVM_WSEA_HAS_UWVM_CONTAINERS
         return {nullptr,nullptr,::std::shared_ptr<verified_module const>{compat::adopt_shared(::uwvm2::utils::allocator::fast_io_strict::object<verified_module>([&](verified_module* uwvm_allocated) { return ::new(static_cast<void*>(uwvm_allocated)) verified_module{bytes,size,complete,manifest_digest,::std::move(algorithms),m.capabilities,
-            detail::normalize(path),compat::string{expected_id},compat::string{m.id},m.version,m.epoch,static_cast<::std::uint64_t>(now),valid_until,::std::move(p),::std::move(m.signers),::std::move(bound_detached)}; }))}};
+            detail::normalize(path),compat::string{expected_id},compat::string{m.id},m.version,m.epoch,static_cast<::std::uint64_t>(now),valid_until,
+			::std::move(p),::std::move(m.signers),::std::move(bound_detached)}; }))}};
 #else
         return {nullptr,nullptr,::std::shared_ptr<verified_module const>{new verified_module{bytes,size,complete,manifest_digest,::std::move(algorithms),m.capabilities,
-            detail::normalize(path),compat::string{expected_id},compat::string{m.id},m.version,m.epoch,static_cast<::std::uint64_t>(now),valid_until,::std::move(p),::std::move(m.signers),::std::move(bound_detached)}}};
+            detail::normalize(path),compat::string{expected_id},compat::string{m.id},m.version,m.epoch,static_cast<::std::uint64_t>(now),valid_until,
+			::std::move(p),::std::move(m.signers),::std::move(bound_detached)}}};
 #endif
     }
     inline bool verified_module::matches(::std::byte const* bytes, ::std::size_t size) const noexcept

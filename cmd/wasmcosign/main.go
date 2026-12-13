@@ -35,10 +35,11 @@ func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--validate-request" || os.Args[1] == "--validate-response" || os.Args[1] == "--validate-exchange") {
 		limit := wasmsdk.MaxRequestBytes
 		validate := wasmsdk.ValidateRequestJSON
-		if os.Args[1] == "--validate-response" {
+		switch os.Args[1] {
+		case "--validate-response":
 			limit = wasmsdk.MaxResponseBytes
 			validate = wasmsdk.ValidateResponseJSON
-		} else if os.Args[1] == "--validate-exchange" {
+		case "--validate-exchange":
 			limit = wasmsdk.MaxExchangeBytes
 			validate = wasmsdk.ValidateExchangeEnvelopeJSON
 		}
