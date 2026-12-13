@@ -58,11 +58,13 @@ go test ./pkg/wasmsecure -run='^$' -fuzz=FuzzEmbeddedSectionParser \
 
 ```sh
 python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
+  --uwvm-product-cxx /path/to/qualified/bin/clang++ \
   --work .tmp/qualification
 ```
 
 `--fetch-tools` 先下载并验证固定工具至 `.tmp/tools`，安全解压要求 Python 3.12+ 或包含 data-filter 回移版本。
-`--uwvm-cxx` 可明确指定已验证 LLVM 22.1.8 编译器。
+`--uwvm-cxx` 可为原生验证夹具指定 LLVM 22.1.8 编译器。WasmROS 产品通过 Xmake 和 CMake、Ninja 构建，
+使用 `--uwvm-product-cxx` 提供的引导编译器。
 `--version v0.2.1` 额外要求产品源码已提交且干净，创建发行归档、提取精确白名单字节，
 再对解压出的模块进行验证。不得复用已经完成的工作目录或修改其中构建记录。
 

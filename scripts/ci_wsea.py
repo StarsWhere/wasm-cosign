@@ -24,7 +24,9 @@ def main():
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--version', help='package and test the extracted release archives')
     p.add_argument('--fetch-tools', action='store_true')
-    p.add_argument('--uwvm-cxx', type=Path, help='explicit qualified LLVM 22.1.8 compiler')
+    p.add_argument('--uwvm-cxx', type=Path, help='explicit LLVM 22.1.8 compiler for native verifier fixtures')
+    p.add_argument('--uwvm-product-cxx', type=Path, required=True,
+                   help='bootstrap clang++ for the pinned WasmROS production build')
     a = p.parse_args()
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -46,12 +48,12 @@ def main():
     if before['status'] != 'PASS':
         raise RuntimeError('64 GiB zero-swap cgroup admission failed: ' + json.dumps(before))
 
-    def run(name, argv, timeout=1800):
+    def run(name, argv, timeout=1800, *, cwd=ROOT, env=None):
         print('RUN', name, flush=True)
         log = work / (name + '.log')
         with log.open('wb') as stream:
             try:
-                subprocess.run(list(map(str, argv)), cwd=ROOT, stdout=stream,
+                subprocess.run(list(map(str, argv)), cwd=cwd, env=env, stdout=stream,
                                stderr=subprocess.STDOUT, check=True, timeout=timeout)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 sys.stderr.write(log.read_text(errors='replace')[-16000:])
@@ -96,21 +98,20 @@ def main():
                               '--uwvm-verifier', work / 'verifier', '--require-cgroup', '--output', gui_fixtures])
     run('webgui-state', [sys.executable, 'webgui/tests/run_frontend.py', '--binary', work / 'cosign',
                         '--fixtures', gui_fixtures, '--require-cgroup'])
-    common = [str(cxx), '-std=c++2c', '-O1', '-g0', '-ferror-limit=2', '-Wno-undefined-inline',
-              '-Wno-braced-scalar-init', '-DUWVM=2', '-DUWVM_USE_UWVM_INT', '-DUWVM_DISABLE_JIT',
-              '-DUWVM_IMPORT_WASI', '-DUWVM_WSEA_OPENSSL=1', '-DUWVM_USE_THREAD_LOCAL=1',
-              '-DUWVM_VERSION_X=2', '-DUWVM_VERSION_Y=0', '-DUWVM_VERSION_Z=3', '-DUWVM_VERSION_S=0',
-              '-I' + str(crypto / 'include'), *uwvm_includes]
-    objects = []
-    for name, src in [('main', 'src/uwvm2/uwvm/main.default.cpp'),
-                      ('runtime', 'src/uwvm2/runtime/lib/uwvm_runtime.default.cpp'),
-                      ('host', 'src/uwvm2/uwvm/host_api.default.cpp')]:
-        obj = work / (name + '.o')
-        run('uwvm-' + name, [*common, '-c', u / src, '-o', obj])
-        objects.append(obj)
-    uwvm = work / 'uwvm'
-    run('uwvm-link', [cxx, *objects, crypto / 'libssl.a', crypto / 'libcrypto.a',
-                      '-pthread', '-ldl', '-lm', '-o', uwvm])
+    # Use the counterpart's supported product configuration for secure execution.
+    # The historical interpreter-only compile omits the current replay dependencies.
+    product_compiler = a.uwvm_product_cxx.absolute()
+    if not product_compiler.is_file():
+        raise ValueError('missing WasmROS bootstrap clang++: ' + str(product_compiler))
+    build = work / 'uwvm-build'
+    product_env = dict(os.environ, PATH=str(product_compiler.parent) + os.pathsep + os.environ['PATH'])
+    run('uwvm-configure', ['xmake', 'f', '-y', '-c', '-m', 'release', '-p', 'linux', '-a', 'x86_64',
+                           '-o', build, '--use-llvm-compiler=y', '--use-cxx-module=n', '--march=none',
+                           '--execution-int=uwvm-int', '--execution-jit=llvm', '--llvm-build-targets=Native',
+                           '--llvm-build-jobs=2', '--openssl-build-jobs=2', '--import-u2rosv2=y'],
+        timeout=5400, cwd=u, env=product_env)
+    run('uwvm-build', ['xmake', '-j1', 'uwvm2-ros'], timeout=5400, cwd=u, env=product_env)
+    uwvm = build / 'linux/x86_64/release/uwvm2-ros'
     run('uwvm-version', [uwvm, '--version'])
     run('wasm-build', [sys.executable, 'scripts/build_wsea_wasm.py', '--wasi-sdk', tools / 'wasi-sdk',
                        '--wasm-opt', tools / 'binaryen/bin/wasm-opt', '--uwvm-root', u,

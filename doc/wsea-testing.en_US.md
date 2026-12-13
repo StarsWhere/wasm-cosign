@@ -69,12 +69,15 @@ change its own resource boundary.
 
 ```sh
 python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
+  --uwvm-product-cxx /path/to/qualified/bin/clang++ \
   --work .tmp/qualification
 ```
 
 `--fetch-tools` downloads/checks pinned tools into `.tmp/tools` first (safe
 extraction requires Python 3.12+ or its data-filter backport). `--uwvm-cxx` may
-name an explicit qualified LLVM 22.1.8 compiler. `--version v0.2.1` additionally
+name an explicit LLVM 22.1.8 compiler for the native fixtures. The WasmROS
+product build uses Xmake, CMake, Ninja, and the bootstrap compiler passed with
+`--uwvm-product-cxx`. `--version v0.2.1` additionally
 requires a committed clean product tree, creates the release archives, extracts
 the exact allowed bytes and runs qualification against those extracted modules.
 Do not reuse a completed work directory or mutate its receipts.

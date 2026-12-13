@@ -22,7 +22,7 @@ jobs:
   portable:
     name: WASIp1 / Node / real UWVM
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,15 +44,18 @@ jobs:
           ref: ${{ env.UWVM_REVISION }}
           path: .tmp/uwvm
           persist-credentials: false
-          sparse-checkout: |
-            src
-            third-parties/fast_io
-            third-parties/bizwen
-            third-parties/boost_unordered
-            third-parties/openssl
-            tools/dependencies
-            test/0073.ros-tests/support/source/security_wsea
-            test/0073.ros-tests/support/source/ros_cgroup
+      - name: Acquire the pinned WasmROS bootstrap compiler and Xmake
+        working-directory: .tmp/uwvm
+        run: |
+          python3 -B tools/ci/linux_smoke/prepare_products.py \
+            --work "$RUNNER_TEMP/wsea-ros-providers" --out "$RUNNER_TEMP/wsea-ros-provider-evidence"
+          mkdir -p "$RUNNER_TEMP/wsea-xmake"
+          cd "$RUNNER_TEMP/wsea-xmake"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/xmake-io/xmake/releases/download/v3.0.5/xmake-bundle-v3.0.5.linux.x86_64 -o xmake
+          echo '4075ef1b4cba7f5eb5c55a4451761ef081086bb3142e7d4b130cf9c7484e68f0  xmake' | sha256sum --check
+          chmod +x xmake
+          printf '%s\n' "$PWD" >> "$GITHUB_PATH"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.3'
@@ -76,7 +79,7 @@ jobs:
             --property=MemorySwapMax=0 --property=TasksMax=512 --property=CPUQuota=200% \
             /usr/bin/env PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
             python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
-              --work .tmp/qualification --fetch-tools "${args[@]}"
+              --uwvm-product-cxx "$UWVM_CI_CXX" --work .tmp/qualification --fetch-tools "${args[@]}"
       - name: Upload only qualified release archives
         if: inputs.version != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
