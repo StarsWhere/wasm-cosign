@@ -83,9 +83,12 @@ def main():
     run('unit-tests', ['go', 'test', '-p=2', '-count=1', '-timeout=10m', *PACKAGES])
     run('native-cosign', ['go', 'build', '-p=2', '-trimpath', '-o', work / 'cosign', './cmd/cosign'])
     source = u / 'test/0073.ros-tests/support/source/security_wsea'
+    uwvm_includes = ['-I' + str(u / path) for path in (
+        'src', 'third-parties/fast_io/include', 'third-parties/bizwen/include',
+        'third-parties/boost_unordered/include')]
     for src, name in [('algorithm_matrix_runner.cpp', 'verifier'), ('algorithm_fixture_signer.cpp', 'variant-signer')]:
-        run(name, ['c++', '-std=c++20', '-O2', '-DUWVM_WSEA_OPENSSL=1', '-I' + str(u / 'src'),
-                   '-I' + str(crypto / 'include'), source / src, crypto / 'libcrypto.a',
+        run(name, [cxx, '-std=c++2c', '-O2', '-DUWVM_WSEA_OPENSSL=1', '-I' + str(crypto / 'include'),
+                   *uwvm_includes, source / src, crypto / 'libcrypto.a',
                    '-pthread', '-ldl', '-o', work / name])
     run('webgui-boundaries', [sys.executable, 'webgui/tests/test_server.py'])
     gui_fixtures = work / 'webgui-integration'
@@ -97,9 +100,7 @@ def main():
               '-Wno-braced-scalar-init', '-DUWVM=2', '-DUWVM_USE_UWVM_INT', '-DUWVM_DISABLE_JIT',
               '-DUWVM_IMPORT_WASI', '-DUWVM_WSEA_OPENSSL=1', '-DUWVM_USE_THREAD_LOCAL=1',
               '-DUWVM_VERSION_X=2', '-DUWVM_VERSION_Y=0', '-DUWVM_VERSION_Z=3', '-DUWVM_VERSION_S=0',
-              '-I' + str(crypto / 'include')]
-    common += ['-I' + str(u / v) for v in ('src', 'third-parties/fast_io/include',
-                                         'third-parties/bizwen/include', 'third-parties/boost_unordered/include')]
+              '-I' + str(crypto / 'include'), *uwvm_includes]
     objects = []
     for name, src in [('main', 'src/uwvm2/uwvm/main.default.cpp'),
                       ('runtime', 'src/uwvm2/runtime/lib/uwvm_runtime.default.cpp'),
