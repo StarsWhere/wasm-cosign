@@ -191,8 +191,19 @@ def command(runtime, engine, assets):
         argv += ['--wasip1-single-create', name, '--wasip1-single-enable', name,
                  '--wasip1-single-noinherit-system-environment', name]
         permissions = ['random', 'realtime-clock', 'monotonic-clock', 'environ', 'proc-exit', 'stderr.write']
+        allowed = ['environ_get', 'environ_sizes_get', 'clock_time_get', 'fd_close', 'fd_fdstat_get',
+                   'fd_prestat_get', 'fd_write', 'proc_exit', 'random_get']
+        denied = ['fd_prestat_dir_name', 'path_filestat_get', 'path_open']
         if name == 'wsea_frontend':
             permissions += ['args', 'stdin.read', 'stdout.write', 'stdio.metadata', 'stdio.readiness', 'monotonic-timer']
+            allowed += ['args_get', 'args_sizes_get', 'fd_read', 'poll_oneoff']
+            denied += ['fd_fdstat_set_flags', 'sched_yield']
+        else:
+            denied += ['fd_readdir', 'fd_seek']
+        for api in allowed:
+            argv += ['--wasip1-single-interface', name, api, 'allow']
+        for api in denied:
+            argv += ['--wasip1-single-interface', name, api, 'deny']
         for permission in permissions:
             argv += ['--wasip1-single-grant', name, permission]
     return argv + ['--wasm-preload-library', core, 'wsea_crypto', '--run', frontend]
