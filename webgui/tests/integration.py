@@ -182,6 +182,25 @@ authorityKeyIdentifier=keyid,issuer
             for module,allowed in [(one,False),(two,False),(three,True)]:
                 r=subprocess.run([str(a.uwvm_verifier.resolve()),str(m/'policy'),str(module)],capture_output=True,text=True,timeout=30)
                 record('UWVM mixed '+module.stem,(r.returncode==0 and r.stdout.strip()=='ALLOW') if allowed else r.returncode==2 and r.stdout.startswith('DENY '),stdout=r.stdout,stderr=r.stderr)
+        attachments = []
+        bindings = ['module_delivery=gui.test|' + hashlib.sha256(unsigned.read_bytes()).hexdigest()]
+        for index in range(3):
+            evidence = m / ('signer-' + str(index))
+            extracted = subprocess.run([str(a.binary.resolve()), 'wasm', 'secure', 'extract-signature', str(three),
+                            '--index', str(index), '--output', str(evidence)], check=True, capture_output=True, timeout=30)
+            attachments.append(str(evidence))
+            receipt = json.loads(extracted.stdout)
+            bindings.append('module_evidence=gui.test|' + receipt['evidence_sha256'])
+            bindings.append('module_detached=gui.test|' + hashlib.sha256(evidence.read_bytes()).hexdigest() + '|' + str(evidence))
+        detached_policy = m / 'detached.policy'
+        policy_text = (m/'policy').read_text().replace('policy_version=1\n', 'policy_version=2\n')
+        detached_policy.write_text(policy_text + '\n'.join(bindings) + '\n')
+        detached = {'module': str(unsigned), 'policy': str(detached_policy), 'module-id': 'gui.test', 'detached': attachments}
+        call('detached policy binding required', 'verify', detached | {'policy': str(m/'policy')}, 'failed')
+        verified = call('mixed detached verification', 'verify', detached)
+        record('three detached signers', verified['detached'] and verified['document']['manifest']['signer_count'] == 3)
+        call('detached quorum required', 'verify', detached | {'detached': attachments[:2]}, 'failed')
+        call('detached identity bound', 'verify', detached | {'module-id': 'other.test'}, 'failed')
         state_before=(m/'state'/'state').read_bytes()
         call('policy no implicit reset','policy-update',{'policy':str(m/'policy'),'policy-version':'2'})
         current=(m/'policy').read_text()
