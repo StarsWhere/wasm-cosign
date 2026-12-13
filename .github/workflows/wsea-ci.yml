@@ -73,9 +73,10 @@ jobs:
         run: |
           args=()
           if [ -n "$RELEASE_VERSION" ]; then args+=(--version "$RELEASE_VERSION"); fi
+          # The full LLVM-backed runtime needs more headroom than the native tools.
           sudo systemd-run --unit="wsea-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
-            --working-directory="$PWD" --property=MemoryMax=64G --property=MemoryHigh=6G \
+            --working-directory="$PWD" --property=MemoryMax=64G --property=MemoryHigh=14G \
             --property=MemorySwapMax=0 --property=TasksMax=512 --property=CPUQuota=200% \
             /usr/bin/env PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
             python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
