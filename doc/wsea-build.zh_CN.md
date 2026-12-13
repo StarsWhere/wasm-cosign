@@ -10,8 +10,9 @@
 
 原生发行验证使用 Go 1.27.3、C／C++20 编译器、Python 3.10+、Perl 5、make、ar、ranlib 和 pkg-config。
 可移植构建固定 Go 1.27.3、WASI SDK 34.0（LLVM 23.1.0-wasi-sdk）及 Binaryen 133。
-CI 另使用 LLVM 22.1.8 构建真实 UWVM 解释器，并测试 Wasmtime 42.0.1、Node.js 22.22.3。
-固定下载地址与摘要记录在 `scripts/wsea_toolchains.json`。
+CI 使用 LLVM 22.1.8 构建原生验证夹具，通过 Xmake 构建锁定版本的 WasmROS 产品，
+并测试 WasmROS、Wasmtime 42.0.1 和 Node.js 22.22.3。
+可移植工具的固定下载地址与摘要记录在 `scripts/wsea_toolchains.json`。
 工具版本变化需要重新验证，不能只凭一次编译成功接受。
 
 ## 工作目录与资源保护

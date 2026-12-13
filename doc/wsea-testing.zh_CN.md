@@ -40,7 +40,7 @@ sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
 子进程须保持在同一资源边界内。已处于合适 cgroup 时，可直接用该 helper 包住其他有时限的命令。
 
 CI 的 GitHub 仓库 Actions 变量 `WSEA_MEMORY_MAX` 和 `WSEA_MEMORY_HIGH` 分别控制 systemd 硬上限和
-节流阈值，未设置时默认为 `64G` 和 `6G`；64 GiB 是可覆盖配置，不是最低要求或实际用量。
+节流阈值。硬上限默认为 `64G`，编译启用 LLVM 的 UWVM 时节流阈值默认为 `14G`，其他任务默认为 `6G`。
 可在仓库 Settings → Secrets and variables → Actions → Variables 中设置，按需同时调整两者。
 CI 在日志中输出实际资源记录，零 swap 与 OOM 检查始终保留。
 
@@ -91,11 +91,13 @@ go test ./pkg/wasmsecure -run='^$' -fuzz=FuzzEmbeddedSectionParser \
 
 ```sh
 python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
+  --uwvm-product-cxx /path/to/qualified/bin/clang++ \
   --work .tmp/qualification
 ```
 
 `--fetch-tools` 先下载并验证固定工具至 `.tmp/tools`，安全解压要求 Python 3.12+ 或包含 data-filter 回移版本。
-`--uwvm-cxx` 可明确指定已验证 LLVM 22.1.8 编译器。
+`--uwvm-cxx` 可为原生验证夹具指定 LLVM 22.1.8 编译器。WasmROS 产品通过 Xmake 和 CMake、Ninja 构建，
+使用 `--uwvm-product-cxx` 提供的引导编译器。
 `--version v0.2.1` 额外要求产品源码已提交且干净，创建发行归档、提取精确白名单字节，
 再对解压出的模块进行验证。不得复用已经完成的工作目录或修改其中构建记录。
 

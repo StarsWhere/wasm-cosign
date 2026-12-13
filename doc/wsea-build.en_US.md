@@ -12,9 +12,10 @@ these products. Do not replace the product test list with `go test ./...`.
 
 Native builds need Go 1.27.3 for release qualification, C/C++20 compilers,
 Python 3.10+, Perl 5, make, ar, ranlib and pkg-config. The portable build pins
-Go 1.27.3, WASI SDK 34.0 (LLVM 23.1.0-wasi-sdk) and Binaryen 133. CI additionally
-builds a real UWVM interpreter using LLVM 22.1.8 and tests Wasmtime 42.0.1 and
-Node.js 22.22.3. Pinned download URLs/digests live in `scripts/wsea_toolchains.json`.
+Go 1.27.3, WASI SDK 34.0 (LLVM 23.1.0-wasi-sdk) and Binaryen 133. CI builds the
+native verifier fixtures with LLVM 22.1.8 and the pinned WasmROS product with
+its Xmake recipe. It tests WasmROS, Wasmtime 42.0.1 and Node.js 22.22.3.
+Pinned portable tool downloads live in `scripts/wsea_toolchains.json`.
 A version change requires qualification, not just a successful compiler invocation.
 
 ## Work directories and resource protection

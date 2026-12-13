@@ -22,10 +22,10 @@ jobs:
   portable:
     name: WASIp1 / Node / real UWVM
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       WSEA_MEMORY_MAX: ${{ vars.WSEA_MEMORY_MAX || '64G' }}
-      WSEA_MEMORY_HIGH: ${{ vars.WSEA_MEMORY_HIGH || '6G' }}
+      WSEA_MEMORY_HIGH: ${{ vars.WSEA_MEMORY_HIGH || '14G' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,14 +47,18 @@ jobs:
           ref: ${{ env.UWVM_REVISION }}
           path: .tmp/uwvm
           persist-credentials: false
-          sparse-checkout: |
-            src
-            third-parties/fast_io
-            third-parties/bizwen
-            third-parties/boost_unordered
-            third-parties/openssl
-            tools/dependencies
-            test/0073.ros-tests/support/source/security_wsea
+      - name: Acquire the pinned WasmROS bootstrap compiler and Xmake
+        working-directory: .tmp/uwvm
+        run: |
+          python3 -B tools/ci/linux_smoke/prepare_products.py \
+            --work "$RUNNER_TEMP/wsea-ros-providers" --out "$RUNNER_TEMP/wsea-ros-provider-evidence"
+          mkdir -p "$RUNNER_TEMP/wsea-xmake"
+          cd "$RUNNER_TEMP/wsea-xmake"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/xmake-io/xmake/releases/download/v3.0.5/xmake-bundle-v3.0.5.linux.x86_64 -o xmake
+          echo '4075ef1b4cba7f5eb5c55a4451761ef081086bb3142e7d4b130cf9c7484e68f0  xmake' | sha256sum --check
+          chmod +x xmake
+          printf '%s\n' "$PWD" >> "$GITHUB_PATH"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.3'
@@ -72,15 +76,16 @@ jobs:
         run: |
           args=()
           if [ -n "$RELEASE_VERSION" ]; then args+=(--version "$RELEASE_VERSION"); fi
+          # The full LLVM-backed runtime needs more headroom than the native tools.
           sudo systemd-run --unit="wsea-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
             --working-directory="$PWD" --property="MemoryMax=$WSEA_MEMORY_MAX" \
             --property="MemoryHigh=$WSEA_MEMORY_HIGH" \
             --property=MemorySwapMax=0 --property=TasksMax=512 --property=CPUQuota=200% \
             /usr/bin/env PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
-            python3 scripts/wsea_cross_support.py --receipt .tmp/resource-receipt.json --timeout 3300 -- \
+            python3 scripts/wsea_cross_support.py --receipt .tmp/resource-receipt.json --timeout 6900 -- \
             python3 scripts/ci_wsea.py --uwvm-root .tmp/uwvm --tools .tmp/tools \
-              --work .tmp/qualification --fetch-tools "${args[@]}"
+              --uwvm-product-cxx "$UWVM_CI_CXX" --work .tmp/qualification --fetch-tools "${args[@]}"
       - name: Report cgroup resource usage
         if: ${{ always() }}
         run: |
